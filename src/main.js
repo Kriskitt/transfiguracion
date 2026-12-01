@@ -7,6 +7,8 @@ import { renderGenerativeLayers, renderOrnament, stopOutlineMotion } from './eff
 import { createRandom, createRunSeed, createSeedFromQuery } from './random.js';
 import { WebGLRenderer } from './renderer.js';
 import { AppState } from './state.js';
+import { SupermeshEngine } from './supermesh/engine.js';
+import { HeadTracking } from './supermesh/tracking.js';
 import { buildCameraSequence, getStageAt, Timeline } from './timeline.js';
 import { InterfaceController } from './ui.js';
 import { AboutView } from './views/about.js';
@@ -32,12 +34,15 @@ const answer = $('#answer');
 const ui = new InterfaceController($('#cameraPanel'), $('#cameraMessage'), $('#cameraAction'));
 const state = new AppState();
 const camera = new CameraController(video);
+const tracking = new URLSearchParams(window.location.search).get('supermesh') === 'off'
+  ? null : new HeadTracking(video);
 const timeline = new Timeline();
 const repository = new ReplyRepository();
 const querySeed = createSeedFromQuery();
 const about = new AboutView($('#aboutLayer'), createRandom(`${querySeed ?? 'about'}:about`), closeAbout);
 const videoView = new VideoView($('#videoView'), leaveVideo);
 let renderer = null;
+let supermesh = null;
 let composition = null;
 let archive = null;
 let animationFrame = 0;
@@ -58,6 +63,12 @@ new ResizeObserver(([entry]) => {
 function stopLoop() {
   if (animationFrame) cancelAnimationFrame(animationFrame);
   animationFrame = 0;
+}
+
+function stopSupermesh() {
+  tracking?.stop();
+  supermesh = null;
+  renderer?.releaseSupermesh();
 }
 
 function disposeArchive() {
@@ -92,6 +103,7 @@ function showPermission(message = 'Para comenzar, permite el uso de tu cámara.'
 async function startExperience() {
   const token = ++runToken;
   stopLoop();
+  stopSupermesh();
   resetPostInterface();
   camera.stop();
   timeline.stop();
@@ -108,11 +120,14 @@ async function startExperience() {
     runSeed = createRunSeed(querySeed);
     composition = new CompositionController(createRandom(`${runSeed}:camera`));
     sequence = buildCameraSequence(createRandom(`${runSeed}:sequence`));
-    timeline.start(performance.now());
+    const startedAt = performance.now();
+    timeline.start(startedAt);
+    if (tracking) supermesh = new SupermeshEngine(startedAt);
     state.transition('camera_running');
     ui.hide();
     controls.hidden = false;
     animationFrame = requestAnimationFrame(renderLoop);
+    void tracking?.start();
   } catch (error) {
     if (token !== runToken || error?.code === 'CANCELLED') return;
     state.transition('camera_error');
@@ -126,6 +141,7 @@ async function startExperience() {
 async function restartFlow() {
   ++runToken;
   stopLoop();
+  stopSupermesh();
   camera.stop();
   timeline.stop();
   videoView.close();
@@ -137,14 +153,18 @@ async function restartFlow() {
   showPermission();
 }
 
-function renderLive(stage) {
+function renderLive(stage, now) {
   const size = renderer.resize();
   composition.updateFrame(video.videoWidth, video.videoHeight, size.width, size.height);
-  renderer.render(video, composition.getCells(stage, stage.localTime));
+  const cells = composition.getCells(stage, stage.localTime);
+  const motion = supermesh ? tracking.sample(now) : null;
+  supermesh?.update(now, motion ?? undefined);
+  renderer.render(video, cells, undefined, motion ? supermesh.drawPatches() : null);
 }
 
 function freezeCameraFrame() {
   if (!video.videoWidth || !video.videoHeight) return false;
+  stopSupermesh();
   if (!composition.cells.length) {
     const first = sequence[0];
     renderLive({ ...first, localTime: 0, progress: 0 });
@@ -181,7 +201,7 @@ function renderLoop(now) {
     if (stage.id === 4) {
       if (state.current === 'camera_running') freezeCameraFrame();
       else renderFinal();
-    } else if (state.current === 'camera_running') renderLive(stage);
+    } else if (state.current === 'camera_running') renderLive(stage, now);
   }
   animationFrame = requestAnimationFrame(renderLoop);
 }
@@ -290,6 +310,7 @@ function handleCameraInterrupted() {
   if (state.current !== 'camera_running') return;
   ++runToken;
   stopLoop();
+  stopSupermesh();
   timeline.stop();
   camera.stop();
   state.transition('camera_error');
@@ -336,6 +357,7 @@ function shutdown() {
   stopOutlineMotion();
   ++runToken;
   stopLoop();
+  stopSupermesh();
   archive?.dispose();
   camera.stop();
   videoView.close();

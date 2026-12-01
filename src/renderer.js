@@ -1,3 +1,5 @@
+import { SupermeshPass, SUPERMESH_FRAGMENT_SHADER, SUPERMESH_VERTEX_SHADER } from './supermesh/pass.js';
+
 const VERTEX_SHADER = `#version 300 es
 in vec2 aPosition;
 
@@ -86,6 +88,8 @@ export class WebGLRenderer {
 
     this.texture = this.createTexture();
     this.hasFrame = false;
+    this.supermesh = null;
+    this.supermeshFailed = false;
     this.createQuad();
     this.gl.useProgram(this.program);
     this.gl.uniform1i(this.locations.video, 0);
@@ -108,11 +112,12 @@ export class WebGLRenderer {
     return { width, height };
   }
 
-  render(video, cells, tone = {}) {
+  render(video, cells, tone = {}, patches = null) {
     const gl = this.gl;
     const width = this.canvas.width;
     const height = this.canvas.height;
 
+    const warp = video && patches?.length && this.bindSupermeshTarget(width, height);
     gl.viewport(0, 0, width, height);
     gl.clearColor(1, 1, 1, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -136,6 +141,29 @@ export class WebGLRenderer {
       };
       this.drawCell(cells[index], drift);
     }
+    if (warp) this.supermesh.draw(patches);
+  }
+
+  bindSupermeshTarget(width, height) {
+    if (this.supermeshFailed) return false;
+    try {
+      if (!this.supermesh) {
+        const program = this.createProgram(SUPERMESH_VERTEX_SHADER, SUPERMESH_FRAGMENT_SHADER);
+        this.supermesh = new SupermeshPass(this.gl, program);
+      }
+      return this.supermesh.bindTarget(width, height);
+    } catch {
+      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+      this.releaseSupermesh();
+      this.supermeshFailed = true;
+      return false;
+    }
+  }
+
+  releaseSupermesh() {
+    this.supermesh?.dispose();
+    this.supermesh = null;
+    this.supermeshFailed = false;
   }
 
   drawCell(cell, drift = { x: 0, y: 0 }) {
@@ -158,6 +186,7 @@ export class WebGLRenderer {
   }
 
   dispose() {
+    this.releaseSupermesh();
     const gl = this.gl;
     gl.deleteTexture(this.texture);
     gl.deleteProgram(this.program);
