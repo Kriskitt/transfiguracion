@@ -35,6 +35,13 @@ Las fuentes Neue Haas originales tienen licencia comercial y no se incluyen en G
 2. Para revertir un despliegue, revierte el commit problemático en `deploy/github-pages` con `git revert <commit>` y haz push. El workflow publica el artefacto de la versión revertida. Evita `push --force`.
 3. Para incorporar cambios de `main`, intégralos primero en `deploy/github-pages`, conserva el `base`, el consentimiento y la fuente redistribuible, vuelve a probar y publica la rama de despliegue.
 
+## Publicar las dos ediciones
+
+- La edición original se construye en la raíz de `dist/` desde `deploy/github-pages`.
+- La edición [Supermesh](https://kriskitt.github.io/transfiguracion/supermesh/) se construye desde `experiment/camera-supermesh` con `npm ci`, `npm test` y `npm run build:pages-supermesh`. Ese comando configura la base `/transfiguracion/supermesh/` y usa los mismos pesos de Archivo que la edición original como alternativa a una instalación local de Neue Haas Display.
+- Para actualizar Supermesh, sincroniza el contenido de su `dist/` exclusivamente con `public/supermesh/` en el worktree de publicación. Revisa que el diff esté limitado a esa carpeta y ejecuta `npm test` y `npm run build` en `deploy/github-pages` antes de confirmar y subir los cambios.
+- Para actualizar la edición original, conserva `public/supermesh/`. Vite copia esa carpeta íntegra a `dist/supermesh/` y el workflow comprueba las dos entradas antes de subir el artefacto conjunto.
+
 ## Verificación manual con cámara física
 
 Las pruebas automatizadas usan la cámara sintética de Chrome. En un navegador desktop con webcam real, abre la URL HTTPS, pulsa «Permitir cámara» y comprueba la solicitud de permiso, la secuencia visual, el cambio a Pregunta y que el indicador de la webcam se apague. Repite con `?seed=revision`, redimensiona durante el mosaico, prueba rechazo/reintento, logo, cursores, Archivo, About y el formulario. Esta revisión física queda a cargo de un equipo con acceso a la cámara y a las referencias visuales locales.
