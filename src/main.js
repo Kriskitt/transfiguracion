@@ -9,6 +9,7 @@ import { WebGLRenderer } from './renderer.js';
 import { AppState } from './state.js';
 import { SupermeshEngine } from './supermesh/engine.js';
 import { HeadTracking } from './supermesh/tracking.js';
+import { OrientationPermission, OrientationTracking, isPhoneViewport } from './supermesh/orientation.js';
 import { buildCameraSequence, getStageAt, Timeline } from './timeline.js';
 import { InterfaceController } from './ui.js';
 import { AboutView } from './views/about.js';
@@ -31,11 +32,13 @@ const questionDrag = installQuestionDrag($('#questionForm'));
 const archiveRoot = $('#archiveView');
 const controls = $('#cameraControls');
 const answer = $('#answer');
-const ui = new InterfaceController($('#cameraPanel'), $('#cameraMessage'), $('#cameraAction'));
+const ui = new InterfaceController(
+  $('#cameraPanel'), $('#cameraMessage'), $('#cameraAction'), $('#motionAction'), $('#motionSkip'),
+);
 const state = new AppState();
 const camera = new CameraController(video);
-const tracking = new URLSearchParams(window.location.search).get('supermesh') === 'off'
-  ? null : new HeadTracking(video);
+const supermeshEnabled = new URLSearchParams(window.location.search).get('supermesh') !== 'off';
+const orientationPermission = new OrientationPermission(window);
 const timeline = new Timeline();
 const repository = new ReplyRepository();
 const querySeed = createSeedFromQuery();
@@ -43,6 +46,8 @@ const about = new AboutView($('#aboutLayer'), createRandom(`${querySeed ?? 'abou
 const videoView = new VideoView($('#videoView'), leaveVideo);
 let renderer = null;
 let supermesh = null;
+let tracking = null;
+let trackingRevision;
 let composition = null;
 let archive = null;
 let animationFrame = 0;
@@ -66,7 +71,9 @@ function stopLoop() {
 }
 
 function stopSupermesh() {
+  ui.dismissMotion();
   tracking?.stop();
+  tracking = null;
   supermesh = null;
   renderer?.releaseSupermesh();
 }
@@ -100,7 +107,21 @@ function showPermission(message = 'Para comenzar, permite el uso de tu cámara.'
   ui.showRetry(message, label);
 }
 
-async function startExperience() {
+async function prepareOrientation(token) {
+  if (orientationPermission.waiting) {
+    const choice = await ui.chooseMotion(null, orientationPermission.waiting);
+    if (token !== runToken) return false;
+    if (choice === undefined) orientationPermission.skip();
+  }
+  if (orientationPermission.needsGesture) {
+    const choice = await ui.chooseMotion(() => orientationPermission.request(true));
+    if (token !== runToken) return false;
+    if (choice === undefined) orientationPermission.skip();
+  }
+  return orientationPermission.available;
+}
+
+async function startExperience(fromGesture = false) {
   const token = ++runToken;
   stopLoop();
   stopSupermesh();
@@ -115,8 +136,20 @@ async function startExperience() {
   ui.showPending();
   try {
     if (!renderer) renderer = new WebGLRenderer(canvas);
+    // Lock the input for this run, including across phone rotation and viewport changes.
+    const mobile = supermeshEnabled && isPhoneViewport(window);
+    if (supermeshEnabled) tracking = mobile ? new OrientationTracking(window) : new HeadTracking(video);
+    // Both requests begin on the original gesture. Neither permission result gates the other request.
+    if (mobile && fromGesture) orientationPermission.request();
     await camera.start();
     if (token !== runToken) return;
+    if (mobile) {
+      const available = await prepareOrientation(token);
+      if (token !== runToken) return;
+      if (available) tracking.start();
+      else tracking = null;
+    }
+    trackingRevision = tracking?.revision;
     runSeed = createRunSeed(querySeed);
     composition = new CompositionController(createRandom(`${runSeed}:camera`));
     sequence = buildCameraSequence(createRandom(`${runSeed}:sequence`));
@@ -127,9 +160,10 @@ async function startExperience() {
     ui.hide();
     controls.hidden = false;
     animationFrame = requestAnimationFrame(renderLoop);
-    void tracking?.start();
+    if (!mobile) void tracking?.start();
   } catch (error) {
     if (token !== runToken || error?.code === 'CANCELLED') return;
+    stopSupermesh();
     state.transition('camera_error');
     const message = error?.publicMessage || (String(error?.message ?? '').includes('WebGL2')
       ? 'Este navegador necesita WebGL2 para mostrar la experiencia.'
@@ -139,7 +173,7 @@ async function startExperience() {
 }
 
 async function restartFlow() {
-  ++runToken;
+  const token = ++runToken;
   stopLoop();
   stopSupermesh();
   camera.stop();
@@ -148,9 +182,10 @@ async function restartFlow() {
   resetPostInterface();
   try {
     const permission = await navigator.permissions?.query({ name: 'camera' });
+    if (token !== runToken) return;
     if (permission?.state === 'granted') return startExperience();
   } catch { /* Permission API is optional. */ }
-  showPermission();
+  if (token === runToken) showPermission();
 }
 
 function renderLive(stage, now) {
@@ -158,6 +193,10 @@ function renderLive(stage, now) {
   composition.updateFrame(video.videoWidth, video.videoHeight, size.width, size.height);
   const cells = composition.getCells(stage, stage.localTime);
   const motion = supermesh ? tracking.sample(now) : null;
+  if (supermesh && tracking.revision !== trackingRevision) {
+    trackingRevision = tracking.revision;
+    supermesh = new SupermeshEngine(now);
+  }
   supermesh?.update(now, motion ?? undefined);
   renderer.render(video, cells, undefined, motion ? supermesh.drawPatches() : null);
 }
@@ -307,7 +346,8 @@ function saveCapture() {
 }
 
 function handleCameraInterrupted() {
-  if (state.current !== 'camera_running') return;
+  const waitingForMotion = state.current === 'camera_permission' && tracking instanceof OrientationTracking;
+  if (state.current !== 'camera_running' && !waitingForMotion) return;
   ++runToken;
   stopLoop();
   stopSupermesh();
@@ -318,7 +358,7 @@ function handleCameraInterrupted() {
   ui.showRetry('La cámara dejó de estar disponible. Puedes intentarlo de nuevo.');
 }
 
-$('#cameraAction').addEventListener('click', startExperience);
+$('#cameraAction').addEventListener('click', () => startExperience(true));
 $('#mainLogo').addEventListener('click', restartFlow);
 $('#backButton').addEventListener('click', restartFlow);
 $('#skipButton').addEventListener('click', skipCamera);

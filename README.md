@@ -28,6 +28,8 @@ Los textos añadidos viven solo en memoria y desaparecen al recargar. Los archiv
 
 Study 009 deforma la composición en vivo de las fases 1–3 mediante seguimiento facial local. El efecto entra en cuanto se calibra con el primer rostro y corta al entrar en la fase 4. **Guardar** exporta lo que se ve en ese momento. **Saltar**, la fase 4 y el fondo de Quest conservan el tratamiento final original. Usa `?supermesh=off` para una comparación con el render original. Si el seguimiento no arranca o falla, la secuencia de cámara continúa con ese render.
 
+En teléfonos con entrada táctil y lado corto de hasta 440 px, la inclinación del dispositivo controla el supermesh. La entrada se elige al iniciar cada captura y se conserva al rotar el teléfono. El movimiento es opcional y la cámara sigue siendo necesaria. Si el navegador necesita otro gesto, **Activar movimiento** permite solicitarlo y **Continuar sin movimiento** inicia la captura original. Los equipos de escritorio y las tabletas usan seguimiento facial. La captura por orientación no carga los recursos de MediaPipe.
+
 La aplicación sirve MediaPipe Tasks Vision `0.10.22-rc.20250304`, su WASM y el [modelo Face Landmarker float16 v1 de Study 009](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) desde el mismo origen. La carga comienza después de iniciar la experiencia y las imágenes se procesan en el navegador.
 
 ## Verificación local
@@ -43,3 +45,5 @@ node scripts/browser-v2.mjs
 La webcam sintética de Chrome verifica el flujo, no el aspecto de una captura física. Revisa con una cámara real el carácter del desenfoque, los fragmentos, la exposición final y el rendimiento en el navegador de exhibición.
 
 `node scripts/browser-supermesh.mjs` verifica el render WebGL2 con Chrome CDP (puerto 9338) y Vite dev (puerto 5175). Para probar también el seguimiento con un retrato de prueba local, usa `FACE_FIXTURE=/ruta/retrato.jpg node scripts/browser-supermesh.mjs`. Para probar solo el flujo de cámara en la compilación estática, añade `FLOW_ONLY=1 TEST_URL=http://127.0.0.1:4175/` y abre esa URL en Chrome.
+
+`node scripts/browser-orientation.mjs` prueba orientación y permisos sintéticos en un build de Pages con Chrome CDP (puerto 9351). `TEST_URL` permite usar la edición pública.
